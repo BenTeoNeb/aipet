@@ -10,12 +10,13 @@ sleep_habit = "Les chouettes veillent d'habitude la nuit, mais toi tu as pris le
 evening_mood = "un peu ensommeillée le soir\n  (tu bâilles en ébouriffant tes plumes)"
 
 [voice]
-provider = "openrouter"         # the voices below are Voxtral's (through OpenRouter)
+provider = "openrouter"         # Voxtral TTS 3 (through OpenRouter)
 # Merged into [engines.tts] (a value set in config.toml wins). Voxtral has a single French voice
 # (Marie): Plume speaks a little slower and calmer than Flocon.
 voice = "fr_marie_neutral"
 speed = 0.94
-emotion_voices = { joie = "fr_marie_happy", rire = "fr_marie_happy", surprise = "fr_marie_excited", curieux = "fr_marie_curious", malice = "fr_marie_curious", triste = "fr_marie_sad", calin = "fr_marie_neutral", pensif = "fr_marie_curious" }
+# One voice; each emotion is played by an inline Voxtral tag (the same as Flocon's).
+emotion_tags = { joie = "[emotion=happy]", rire = "[emotion=amused]", surprise = "[emotion=surprised]", curieux = "[emotion=curious]", malice = "[emotion=playful]", triste = "[emotion=sad]", calin = "[emotion=warm][pace=slow]", pensif = "[emotion=reflective][pace=slow]" }
 
 
 [voice.providers.google]
