@@ -367,13 +367,13 @@ def test_preparation_defaults_to_the_conversation_model_with_more_reasoning():
     assert "preparation" in engines.describe(c)
 
 
-def test_openrouter_voice_follows_emotions():
+def test_openrouter_tts_tags_each_sentence_with_its_emotion():
     from pipecat.frames.frames import LLMFullResponseStartFrame, TTSSpeakFrame
 
     from aipet.emotions import RESP_KEY, EmotionFrame
 
-    voices = {"joie": "fr_marie_happy", "triste": "fr_marie_sad"}
-    tts = build(engines.make_tts, cfg(tts={"provider": "openrouter", "emotion_voices": voices}))
+    tags = {"joie": "[emotion=happy]", "triste": "[emotion=sad]"}
+    tts = build(engines.make_tts, cfg(tts={"provider": "openrouter", "emotion_tags": tags}))
 
     async def go():
         async def nothing(*a, **k):
@@ -387,24 +387,57 @@ def test_openrouter_voice_follows_emotions():
         await tts.process_frame(EmotionFrame(emotion="joie", response=1, offset=0), D.DOWNSTREAM)
         await tts.process_frame(EmotionFrame(emotion="triste", response=1, offset=len("BravoMila!")), D.DOWNSTREAM)
         await tts.process_frame(EmotionFrame(emotion="joie", response=2, offset=0), D.DOWNSTREAM)  # next reply, early
-        got = [tts.voice_for("Bravo Mila !"), tts.voice_for("Oh, ta dent…"), tts.voice_for("Tu as mal ?")]
-        tts._speaking_line = True  # a filler (TTSSpeakFrame) keeps the base voice
-        filler = tts.voice_for("Hmm, voyons…")
+        got = [tts.tag_for("Bravo Mila !"), tts.tag_for("Oh, ta dent…"), tts.tag_for("Tu as mal ?")]
+        tts._speaking_line = True  # a filler (TTSSpeakFrame) has no tag
+        filler = tts.tag_for("Hmm, voyons…")
         tts._speaking_line = False
         start2 = LLMFullResponseStartFrame()
         start2.metadata[RESP_KEY] = 2
         await tts.process_frame(start2, D.DOWNSTREAM)
-        return got, filler, tts.voice_for("Coucou !")
+        return got, filler, tts.tag_for("Coucou !")
 
     got, filler, next_reply = asyncio.run(go())
-    assert got == ["fr_marie_happy", "fr_marie_sad", "fr_marie_sad"]  # an emotion lasts until the next tag
-    assert filler == "fr_marie_neutral" and next_reply == "fr_marie_happy"
+    assert got == ["[emotion=happy]", "[emotion=sad]", "[emotion=sad]"]  # an emotion lasts until the next tag
+    assert filler == "" and next_reply == "[emotion=happy]"
+    assert tts.voice == "fr_marie_neutral"  # one voice throughout
     assert TTSSpeakFrame  # imported for the filler case
 
 
-def test_openrouter_voice_without_emotion_table_stays_the_same():
+def test_openrouter_tts_without_emotion_table_sends_no_tag():
     tts = build(engines.make_tts, cfg(tts={"provider": "openrouter", "voice": "fr_marie_curious"}))
-    assert tts.voice_for("Bonjour !") == "fr_marie_curious"
+    assert tts.tag_for("Bonjour !") == "" and tts.voice == "fr_marie_curious"
+
+
+def test_openrouter_tts_sends_the_tag_before_the_sentence_with_the_same_voice():
+    from aipet.emotions import EmotionFrame
+
+    tts = build(engines.make_tts, cfg(tts={"provider": "openrouter", "emotion_tags": {"triste": "[emotion=sad]"}}))
+    sent = []
+
+    class Resp:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def iter_bytes(self, n):
+            yield b"\0\0"
+
+    def create(**params):
+        sent.append(params)
+        return Resp()
+
+    tts._client.audio.speech.with_streaming_response.create = create
+
+    async def go():
+        await tts.process_frame(EmotionFrame(emotion="triste", response=0, offset=0), D.DOWNSTREAM)
+        return [f async for f in tts.run_tts("Oh, ta dent…", "ctx")]
+
+    asyncio.run(go())
+    assert sent[0]["input"] == "[emotion=sad] Oh, ta dent…" and sent[0]["voice"] == "fr_marie_neutral"
 
 
 def test_preparation_per_activity_override():
@@ -426,3 +459,31 @@ def test_preparation_per_activity_override():
 def test_safety_settings_only_for_gemini_through_openrouter():
     assert "safety_settings" in engines._openrouter_body({"model": "google/gemini-3.6-flash"}, "conversation")
     assert "safety_settings" not in engines._openrouter_body({"model": "openai/gpt-6-luna"}, "conversation")
+
+
+def test_every_pack_uses_known_voxtral_tags_for_every_emotion():
+    """Voxtral ignores an unknown tag without an error: a typo would silently lose the emotion."""
+    import re
+    import tomllib
+    from pathlib import Path
+
+    from aipet.emotions import EMOTIONS
+
+    known = {"emotion": {"amused", "angry", "anxious", "apologetic", "appreciative", "assertive", "bored", "calm",
+                         "confident", "confused", "critical", "curious", "determined", "disappointed", "disgusted",
+                         "excited", "frustrated", "grateful", "happy", "hopeful", "playful", "proud", "reflective",
+                         "resigned", "sad", "sarcastic", "skeptical", "somber", "surprised", "tense", "tired",
+                         "urgent", "warm", "wistful"},
+             "pace": {"very-slow", "slow", "moderate", "fast", "very-fast"}}  # fmt: skip
+    packs = sorted(Path(__file__).parent.parent.glob("characters/*/character.toml"))
+    assert packs
+    for pack in packs:
+        tags = tomllib.loads(pack.read_text()).get("voice", {}).get("emotion_tags")
+        if tags is None:
+            continue
+        assert set(tags) == set(EMOTIONS), pack
+        for emotion, tag in tags.items():
+            parts = re.findall(r"\[(\w+)=([\w-]+)\]", tag)
+            assert parts and "".join(f"[{k}={v}]" for k, v in parts) == tag, (pack, emotion, tag)
+            for k, v in parts:
+                assert v in known.get(k, set()), (pack, emotion, tag)

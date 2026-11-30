@@ -531,15 +531,15 @@ def make_tts(cfg: dict):
 
 
 def _openrouter_tts(r: dict, speed: float):
-    """OpenRouter's speech endpoint (e.g. Voxtral); `emotion_voices` (optional, in [engines.tts])
-    maps the pet's emotions to voices (see openrouter_tts)."""
+    """OpenRouter's speech endpoint (e.g. Voxtral); `emotion_tags` (optional, in [engines.tts])
+    maps the pet's emotions to the provider's inline tags (see openrouter_tts)."""
     from aipet.openrouter_tts import OpenRouterTTSService
 
-    base_voice = r.get("voice") or "fr_marie_neutral"
+    voice = r.get("voice") or "fr_marie_neutral"
     return OpenRouterTTSService(
-        base_voice=base_voice,
-        emotion_voices=r.get("emotion_voices"),
+        voice=voice,
+        emotion_tags=r.get("emotion_tags"),
         api_key=_api_key(r, "openrouter"),
         base_url=r.get("url") or OPENROUTER_URL,
-        settings=OpenRouterTTSService.Settings(model=r["model"], voice=base_voice, speed=speed),
+        settings=OpenRouterTTSService.Settings(model=r["model"], voice=voice, speed=speed),
     )
